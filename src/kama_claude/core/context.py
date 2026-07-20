@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
+from kama_claude.core.shell_env import shell_info
+
 
 @dataclass
 class ExecutionContext:
@@ -31,6 +33,10 @@ class ExecutionContext:
     # 返回当前 run 的 system prompt；有 override 时跳过 base，直接注入记忆层
     def system_prompt(self, base: str) -> str:
         parts = [self.system_prompt_override if self.system_prompt_override else base]
+        # 注入 shell 环境提示（Windows 退回 cmd 时告知模型使用 Windows 命令）
+        hint = shell_info().prompt_hint
+        if hint:
+            parts.append("\n\n## Shell Environment\n" + hint)
         if self.global_context.strip():
             parts.append("\n\n## Global Context\n" + self.global_context.strip())
         if self.project_context.strip():

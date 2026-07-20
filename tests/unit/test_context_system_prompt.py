@@ -26,12 +26,15 @@ def test_all_layers_present() -> None:
     assert prompt.index("Global") < prompt.index("Project") < prompt.index("Session")
 
 
-# 功能：验证三层均为空时 system prompt 只含 base
-# 设计：不设置任何记忆字段，断言输出等于 base
+# 功能：验证三层均为空时 system prompt 以 base 开头（shell 提示可能追加在末尾）
+# 设计：不设置任何记忆字段，断言输出以 base 开头且不混入任何记忆 section
 def test_no_layers() -> None:
     ctx = _make_ctx()
     prompt = ctx.system_prompt("BASE_ONLY")
-    assert prompt == "BASE_ONLY"
+    assert prompt.startswith("BASE_ONLY")
+    assert "## Global Context" not in prompt
+    assert "## Project Context" not in prompt
+    assert "## Session Notes" not in prompt
 
 
 # 功能：验证只有 global_context 时只出现 Global section，其他 section 不出现

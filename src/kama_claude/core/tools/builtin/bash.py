@@ -4,6 +4,7 @@ import asyncio
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from kama_claude.core.shell_env import shell_info
 from kama_claude.core.tools.base import BaseTool, ToolResult
 
 _MAX_OUTPUT_BYTES = 64 * 1024  # 64 KB
@@ -46,11 +47,21 @@ class BashTool(BaseTool):
         timeout = p.timeout
 
         try:
-            proc = await asyncio.create_subprocess_shell(
-                command,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.STDOUT,
-            )
+            # 默认探测 bash（Git Bash / WSL）；找不到则退回系统 shell（Windows 上为 cmd.exe）
+            info = shell_info()
+            if info.spawn_args is not None:
+                proc = await asyncio.create_subprocess_exec(
+                    *info.spawn_args,
+                    command,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
+            else:
+                proc = await asyncio.create_subprocess_shell(
+                    command,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.STDOUT,
+                )
             try:
                 stdout_bytes, _ = await asyncio.wait_for(
                     proc.communicate(), timeout=timeout
