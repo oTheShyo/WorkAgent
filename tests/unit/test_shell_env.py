@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from kama_claude.core import shell_env
-from kama_claude.core.context import ExecutionContext
+from workagent.core import shell_env
+from workagent.core.context import ExecutionContext
 
 
 # 功能：非 Windows 且 PATH 中有 bash 时返回 bash shell 并使用 -c 前缀
@@ -77,7 +77,7 @@ def test_shell_info_cached() -> None:
 def test_context_injects_cmd_hint() -> None:
     shell_env._reset_cache()
     cmd_info = shell_env.ShellInfo("Windows", "cmd", None, "USE WINDOWS CMD HERE")
-    with patch("kama_claude.core.context.shell_info", return_value=cmd_info):
+    with patch("workagent.core.context.shell_info", return_value=cmd_info):
         ctx = ExecutionContext(run_id="r1", goal="g", max_steps=1)
         prompt = ctx.system_prompt("BASE")
     assert "BASE" in prompt
@@ -90,7 +90,7 @@ def test_context_injects_cmd_hint() -> None:
 def test_context_no_hint_for_bash() -> None:
     shell_env._reset_cache()
     bash_info = shell_env.ShellInfo("Linux", "bash", ("bash", "-c"), "")
-    with patch("kama_claude.core.context.shell_info", return_value=bash_info):
+    with patch("workagent.core.context.shell_info", return_value=bash_info):
         ctx = ExecutionContext(run_id="r1", goal="g", max_steps=1)
         prompt = ctx.system_prompt("BASE")
     assert prompt == "BASE"

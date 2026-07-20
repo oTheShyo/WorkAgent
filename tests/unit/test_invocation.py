@@ -4,11 +4,11 @@ import asyncio
 
 from pydantic import BaseModel
 
-from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.types import ToolCallBlock
-from kama_claude.core.tools.base import BaseTool, ToolResult
-from kama_claude.core.tools.invocation import invoke_tool
-from kama_claude.core.tools.registry import ToolRegistry
+from workagent.core.events.bus import EventBus
+from workagent.core.llm.types import ToolCallBlock
+from workagent.core.tools.base import BaseTool, ToolResult
+from workagent.core.tools.invocation import invoke_tool
+from workagent.core.tools.registry import ToolRegistry
 
 # --- stub tools --------------------------------------------------------------
 

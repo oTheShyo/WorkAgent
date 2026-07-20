@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from kama_claude.core.tools.base import BaseTool, ToolResult
-from kama_claude.core.tools.registry import ToolRegistry
+from workagent.core.tools.base import BaseTool, ToolResult
+from workagent.core.tools.registry import ToolRegistry
 
 
 class _FakeTool(BaseTool):

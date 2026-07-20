@@ -2,13 +2,13 @@ from __future__ import annotations
 
 import pytest
 
-import kama_claude.core.tools.invocation as inv_mod
-from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.types import ToolCallBlock
-from kama_claude.core.tools.base import BaseTool, ToolResult
-from kama_claude.core.tools.errors import RateLimitedError
-from kama_claude.core.tools.invocation import invoke_tool
-from kama_claude.core.tools.registry import ToolRegistry
+import workagent.core.tools.invocation as inv_mod
+from workagent.core.events.bus import EventBus
+from workagent.core.llm.types import ToolCallBlock
+from workagent.core.tools.base import BaseTool, ToolResult
+from workagent.core.tools.errors import RateLimitedError
+from workagent.core.tools.invocation import invoke_tool
+from workagent.core.tools.registry import ToolRegistry
 
 # --- stub tools --------------------------------------------------------------
 

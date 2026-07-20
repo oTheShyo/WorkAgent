@@ -1,346 +1,451 @@
-# KamaClaude
+# WorkAgent
 
-我最近在公众号「卡码大模型」上，更新了很多关于 Agent、codex、Claude工作原理的文章。
+一个**本地运行的 AI Agent 运行时（runtime）**。
 
-这些文章目前已经沉淀在卡码笔记上：[https://notes.kamacoder.com](https://notes.kamacoder.com)
+它不是一个"调一次大模型就结束"的脚本，而是一套完整的本地 Agent 运行链路：用户在客户端输入目标，常驻守护进程 `workagent-core` 负责驱动 Agent Loop、调用工具、做权限审批、管理会话记忆与上下文压缩，并把每一步执行过程以事件流的形式实时外化到 TUI 与磁盘文件。
 
-![](docs/images/2026-06-10_09-28-51.jpg)
+- 进程模型：**双进程架构**。`workagent-core` 是常驻守护进程；`workagent`（CLI）与 `workagent-tui`（终端界面）是它的客户端。
+- 通信协议：客户端与守护进程之间使用 **JSON-RPC 2.0 over NDJSON**（TCP 回环地址）通信，所有消息都是带 `type` 判别字段的 Pydantic 类型化模型。
+- 语言：**Python ≥ 3.12, < 3.13**（使用 `uv` 管理依赖与虚拟环境）。
 
-很多录友反馈：
-
-卡哥，我看了很多文章，也知道 Agent Loop、ReAct、Tool Use、MCP 这些词，但总感觉隔了一层。
-
-很多概念还停留在“知道名词”的阶段。
-
-现在大家找工作。无论你是哪个方向，现在都需要有一个Agent项目。
-
-Agent 这个东西，光看文章还不够。
-
-你得自己实现一个最小版本，亲手把用户输入、拆解任务、loop、工具调用、事件流、权限审批、上下文管理这些链路串起来，才会真正理解：
-
-**所谓 AI Agent，到底是怎么跑起来的。**
-
-目前市面上，哪里那个Agent做的最好，当然是Claude。
-
-所以这次我在知识星球里更新一个新的 AI Agent 项目：
-
-**KamaClaude：从零实现一个本地 Claude Code Agent 系统（mini 版）。**
-
-也可以理解为：我们自己动手实现一个 **minClaude**，不仅实现Agent内核，还是先一套 TUI。
-
-大家可以看一下效果：（接入的是deepseek-v4-flash，当然大家也可以接入其他模型）。
-
-![](docs/images/2026-06-09_19-36-12.jpg)
-
-可以接入命令，可以使用skill，可控制上下文，可压缩：
-
-![](docs/images/2026-06-10_09-38-25.jpg)
-
-可以下达一个稍稍负责的任务，KamaClaude自动完成规划 并执行：
-
-（KamaClaude会先申请一下本地编辑权限）
-
-![](docs/images/2026-06-10_09-41-25.jpg)
-
-然后规划并执行：
-
-![](docs/images/2026-06-10_09-42-43.jpg)
-
-当然，它不是要一比一复刻 Claude Code 的所有产品能力，而是把 Claude Code 这类 AI 编程 Agent 最核心的运行机制拆出来：
-
-* 用户输入一个目标，Agent 能自己规划下一步
-* 模型不是只回答文本，而是能主动发起工具调用
-* 工具调用不是直接裸跑，而是有参数校验和权限审批
-* 执行过程不是黑盒，而是通过事件流实时展示到 TUI
-* 每一次 run 都能留下 events、trace、session 记录，方便复盘和排查
-* 多轮会话不是简单拼接历史，而是有 thread、notes、context 分层记忆
-* 上下文快爆了，不是粗暴截断，而是有水位检测和 compact 压缩
-* 复杂任务可以交给子 Agent，外部工具可以通过 MCP 接进来
-
-我们要做的是一个真正能跑任务、能调工具、能看过程、能管权限、能续上下文、能扩展生态的本地 Agent 运行时。
-
-你学完之后，再看 Claude Code、Codex、Cursor 这些 AI 编程工具，就不会只停留在“它好像很智能”。
-
-你能看懂它背后那条工程主线：
-
-**用户目标 → Agent Loop → 模型思考 → 工具调用 → 结果回填 → 事件展示 → 会话续航。**
-
-### 项目演示
-
-![](docs/images/2026-06-10_10-58-04.jpg)
-
-本视频只在[知识星球](https://programmercarl.com/other/kstar.html)里，带大家演示如何从零运行 KamaClaude，并完成一次完整的 Agent 使用体验：
-
-* 克隆项目和切换阶段分支
-* 配置 `.env`
-* 让 Agent 写一个一个任务
-* 配置 Skill 和 MCP
-* 在 TUI 里看到工具调用、事件流、权限审批和上下文水位
-
-### KamaClaude 长什么样？
-
-KamaClaude 的最终形态是这样的：
-
-![](docs/images/2026-06-10_14-30-58.jpg)
-
-用户不是直接和一个脚本对话，而是通过 `kama` CLI 或 `kama-tui` 连接到常驻的 `kama-core` 守护进程。
-
-真正执行任务的是 Core daemon。
-
-CLI 和 TUI 只是客户端。
-
-这意味着：
-
-* TUI 崩了，Agent 任务不一定要跟着死
-* 后续可以同时接 CLI、TUI、Web 前端
-* 所有任务过程都能通过事件流订阅
-* 所有命令、响应、事件都要通过类型化协议通信
-* Agent 的工具调用、会话记忆、权限审批、上下文压缩，都在同一条运行链路里完成
-
-这就是它和普通 AI Demo 最大的区别：
-
-**普通 Demo 是“调用模型”。KamaClaude 是“搭一个本地 Agent 运行时”。**
-
-### 项目专栏目录
-
-![](docs/images/2026-06-10_11-55-26.jpg)
-
-从项目演示，运行到 项目实战：架构如何设计、环境怎么搭，Agent loop，上下文、可压缩、MCP、skill支持这些如恶化设计。
-
-最后再到求职相关：项目的简历写法、项目亮点、本项目常见面试题，都给大家准备好了。
-
-从**项目源码到答疑，一条龙服务，不用担心学不会，有什么问题都可以在专属微信群提问**：（[知识星球](https://programmercarl.com/other/kstar.html)里每个项目都有专属答疑群）
-
-![](docs/images/2026-06-10_14-34-29.jpg)
-
-扫如下十元代金券，只需要 196 元，加入[知识星球](https://programmercarl.com/other/kstar.html)，你将获得 **20+ 套项目教程专栏 + 源码 + 配套答疑**。
-
-每个项目平均不到十元钱，而且加入星球的服务远不止这些项目。
-
-<div align="center"><img src='docs/images/2026-06-10_16-32-35.jpg' width=400 alt=''> </img></div>
-
-加入知识星球后，记得加如下微信，发动付款截图，拉你到星球交流群：
-
-<div align="center"><img src='docs/images/202505141033981.png' width=400 alt=''> </img></div>
-
-如果你不知道知识星球对自己是否有帮助，可以先加入看看，感受一下星球里的学习氛围。
-
-**三天内（72h）可以全额退款。**
-
-### 项目特色
-
-这个项目，我采用全新的讲解方式，不是一下子直接给大家全部项目代码。
-
-而且分成了 8个阶段，一步一步，带大家实现完整的kamaClaude。
-
-每个阶段都不是堆功能，而是解决一个真实的 Agent 工程问题。
-
-![](docs/images/2026-06-10_11-01-32.jpg)
-
-| 阶段 | 主题 | 这一阶段真正解决的问题 |
-| --- | --- | --- |
-| S0 | 骨架与协议契约 | CLI 和 daemon 通过真实 IPC 完成一次 ping/pong |
-| S1 | Agent 最小闭环 | 一次 `kama run` 从 goal 到 LLM、工具、事件文件完整跑通 |
-| S2 | 事件流外化 | AgentRunner 搬进 daemon，CLI/TUI 通过 IPC 订阅同一份事件流 |
-| S3 | 自主规划与 TUI | Agent 能用任务工具拆解复杂目标，TUI 展示完整执行过程 |
-| Trace | 系统级时间线 | IPC / EventBus / LLM 三层数据流可追踪、可回放 |
-| S4 | 会话与记忆 | 多轮 run 进入同一个 session，thread 和 notes 接住上下文 |
-| S5 | 工具安全 | 工具调用前有参数校验、权限审批、失败分类和重试 |
-| S6 | 上下文治理 | 长会话下有 context 水位、tool_result 截断和 compact |
-| S7 | 扩展边界 | Skills、Subagents、MCP 让 Agent 可组织、可派生、可接外部工具 |
-
-从第一章开始，项目就不是“先写一个脚本，后面再慢慢重构”。
-
-KamaClaude 在 S0 就先把 `kama` CLI 和 `kama-core` daemon 拆开，通过 TCP NDJSON + JSON-RPC 2.0 通信。
-
-这一步看起来比普通脚手架更重，但它换来的是后面所有能力都不用推倒重来：
-
-* TUI 可以复用同一套 IPC
-* 事件订阅可以复用同一套通道
-* 权限审批可以通过事件推到前端
-* trace 可以记录完整请求和响应
-* 后续 Web 前端也可以接入同一个 Core
-
-这就是工程项目里真正值钱的地方。
-
-不是“能不能跑”，而是系统边界一开始就立住。
-
-### 项目架构图
-
-![](docs/images/20260610114820_KamaClaude架构图-分层版.png)
-
-KamaClaude 的核心不是一个 prompt，而是一套完整的本地 Agent 运行链路：
-
-```latex
+```text
 用户目标
   → CLI / TUI
-  → JSON-RPC over NDJSON
-  → kama-core daemon
-  → AgentRunner
-  → AgentLoop
-  → LLM Provider
-  → ToolRegistry
+  → JSON-RPC over NDJSON（127.0.0.1:7437）
+  → workagent-core 守护进程
+  → SessionManager → AgentRunner → AgentLoop
+  → LLMProvider ↔ ToolRegistry（内置 / MCP / 子 Agent）
   → PermissionManager
-  → EventBus
-  → Session Store
-  → TUI 实时渲染 / events.jsonl 持久化 / trace 回放
+  → EventBus → TUI 实时渲染 / events.jsonl 持久化 / trace 回放
 ```
 
-你学完以后，面试官再问 AI Agent 项目，你就不是说：
+---
 
-“我调用了大模型 API。”
+## 目录
 
-而是能说：
+- [快速开始](#快速开始)
+- [如何使用](#如何使用)
+  - [命令行 CLI](#命令行-cli)
+  - [终端界面 TUI](#终端界面-tui)
+  - [会话 Session](#会话-session)
+  - [技能 Skill](#技能-skill)
+  - [子 Agent Subagent](#子-agent-subagent)
+  - [外部工具 MCP](#外部工具-mcp)
+- [核心概念与架构](#核心概念与架构)
+- [配置参考](#配置参考)
+- [项目结构](#项目结构)
+- [开发与测试](#开发与测试)
+- [常见问题](#常见问题)
 
-* 我实现了 ReAct AgentLoop 和工具调用闭环
-* 我用 EventBus 把 Agent 执行过程外化成事件流
-* 我实现了 TUI 实时渲染、工具折叠块、权限审批卡片
-* 我实现了 Session、thread、notes 三层记忆体系
-* 我实现了上下文水位检测、tool_result 截断、自动 compact 和手动 compact
-* 我实现了 Skills、Subagents、MCP 外部工具接入
-* 我用 pytest、mypy strict、ruff 保证项目质量
-* 我实现了守护进程 + 多客户端架构
-* 我设计了 JSON-RPC 2.0 + NDJSON 的类型化 IPC 协议
+---
 
-这就不是“AI 套壳项目”了。
+## 快速开始
 
-这是一个能拿去讲系统设计、异步并发、协议建模、工具安全、上下文工程、多 Agent 编排的高质量项目。
+### 环境要求
 
-### 项目亮点
+| 项 | 要求 |
+|----|------|
+| Python | `>=3.12, <3.13` |
+| 包管理 | [`uv`](https://github.com/astral-sh/uv) |
+| 操作系统 | 支持类 Unix / Windows（守护进程监听 TCP 回环地址，不依赖 Unix Domain Socket） |
+| LLM | 一个 Anthropic 或 OpenAI 兼容的 API Key（或本地 vLLM 等兼容端点） |
 
-![](docs/images/2026-06-10_11-48-11.jpg)
+### 1. 安装依赖
 
-KamaClaude 最大的亮点，是把 Claude Code 这类 AI 编程 Agent 背后的核心机制，用一个 mini 版工程完整跑通：它不是单进程脚本，而是 `kama-core` daemon + CLI/TUI 多客户端架构；
+```bash
+uv sync
+```
 
-不是一次性调大模型，而是 ReAct AgentLoop，支持模型思考、工具调用、结果回填和多步执行；
+这会按照 `pyproject.toml` 创建虚拟环境并安装运行时与开发依赖，同时生成三个可执行入口：`workagent`、`workagent-core`、`workagent-tui`。
 
-不是让模型说执行就执行，而是把工具调用放进 `ToolRegistry` 和 `PermissionManager`，先做参数校验、权限审批、失败分类，再把 tool result 返回给模型；
+### 2. 配置 LLM
 
-不是只展示最终答案，而是通过 `EventBus`、events、trace 和 TUI，把 token 流、工具调用、审批、上下文水位都实时展示并可回放；
+复制环境模板并按需修改：
 
-不是简单拼接聊天历史，而是用 session、thread、notes、context 和 compact 做上下文治理；
+```bash
+cp .env.example .env
+```
 
-最后还支持 Skills、Subagents、MCP，把工作流、子 Agent 和外部工具统一接进同一套运行链路。
+二选一配置大模型后端：
 
-也就是说，这个项目真正能讲的不是“我接了一个大模型接口”，而是“我实现了一个本地 Agent 运行时”。
+- **Anthropic（默认）**：在 `.env` 中填写 `ANTHROPIC_API_KEY`，模型默认 `claude-sonnet-4-6`。
+- **OpenAI 兼容（含国产模型）**：设置 `WORKAGENT_LLM_PROVIDER=openai`，并填写 `WORKAGENT_OPENAI_API_KEY` 与可选的 `WORKAGENT_OPENAI_BASE_URL` 接入 DeepSeek / Kimi / Qwen / GLM 或本地 vLLM。例如：
 
+```bash
+WORKAGENT_LLM_PROVIDER=openai
+WORKAGENT_OPENAI_API_KEY=sk-...
+WORKAGENT_OPENAI_BASE_URL=https://api.deepseek.com/v1
+WORKAGENT_LLM_DEFAULT_MODEL=deepseek-chat
+```
 
-### 这个项目适合谁？
+### 3. 启动守护进程
 
-如果你正在准备秋招、春招、实习、社招，想做一个 AI 项目，想了解Agent工作原理，这个项目很适合你。
+```bash
+# 前台运行（Ctrl+C 优雅退出）
+uv run workagent-core
 
-如果你已经做过 RAG、聊天机器人、AI 助手，想把项目深度往 Agent 工程方向拔高，这个项目也很适合。
+# 或以后台方式启动（由 CLI 托管守护进程）
+uv run workagent core start
+```
 
-如果你想理解 Claude Code、Codex、Cursor 这类 AI 编程工具背后的运行时设计，这个项目同样值得系统学一遍。
+默认监听 `127.0.0.1:7437`。启动后用 `ping` 验证连通性：
 
-它不是教你背概念。
+```bash
+uv run workagent ping
+# → pong server=0.0.1 uptime=12ms latency=2ms
+```
 
-**它是带你从 S0 到 S7，八个阶段，把一个本地 Agent 工具从零搭出来**。
+### 4. 发起一次任务
 
-每一章都有明确的执行路径，每一阶段都能运行、能验证、能留下文件证据。
+```bash
+# 一次性任务（one-shot）：直接给目标，返回后自动结束
+uv run workagent run --goal "读取 README.md，总结它的主要章节"
 
-你不是最后拿到一个黑盒项目。
+# 多轮对话（需要先启动守护进程）
+uv run workagent chat
 
-你会知道它每一层为什么存在。
+# 或使用终端界面（主前端，推荐）
+uv run workagent-tui
+```
 
-### 项目专栏
+---
 
-**本项目为文字专栏讲解方式，不过在项目环境配置，启动，使用上 给大家录制了视频**。
+## 如何使用
 
-项目专栏把 简历写法、项目亮点、常见面试题 都准备好了，大家做完这个项目可以直接用。
+### 命令行 CLI
 
-![](docs/images/2026-06-10_12-11-45.jpg)
+`workagent` 提供用于脚本化测试与快速调试的子命令（不是主要交互界面，主要交互在 TUI）。
 
-本项目分成8个阶段完成，每一阶段都有详细讲解：
+| 命令 | 说明 |
+|------|------|
+| `workagent ping` | 探测守护进程，返回版本与延迟 |
+| `workagent run --goal "..."` | 发起一次性 Agent 任务 |
+| `workagent chat` | 进入多轮对话会话 |
+| `workagent core start` | 后台启动守护进程 |
+| `workagent core stop` | 停止守护进程 |
+| `workagent core status` | 查看守护进程状态 |
+| `workagent trace [run_id]` | 查看系统 trace（按层 / 方向过滤，支持 `--follow`） |
+| `workagent --version` | 打印版本 |
 
-S0、项目基础架构：
+示例：
 
-![](docs/images/2026-06-10_12-04-20.jpg)
+```bash
+uv run workagent run --goal "用 bash 执行 echo hello，把结果告诉我"
+uv run workagent trace --layer llm --follow
+```
 
-S1、Agent 第一次运行
+### 终端界面 TUI
 
-![](docs/images/2026-06-10_12-04-40.jpg)
+`workagent-tui` 是**主前端**（基于 [Textual](https://textual.textualize.io/)）。进入后你可以：
 
-S2、把事件流外化为 IPC
+- 实时看到 LLM 流式 token 输出（Markdown 渲染）；
+- 看到每一个工具调用以**可折叠块**呈现（折叠时显示摘要，展开后显示完整参数与输出）；
+- 遇到需要审批的工具调用时，弹出**权限审批卡片**，可选择本次允许 / 始终允许 / 拒绝 / 始终拒绝；
+- 观察上下文水位（context 占用百分比），在接近上限时触发压缩提示。
 
-![](docs/images/2026-06-10_12-04-59.jpg)
+TUI 与守护进程断连不影响正在执行的任务——这正是双进程架构的价值之一。
 
-S3、trace
+### 会话 Session
 
-![](docs/images/2026-06-10_12-05-39.jpg)
+一个 **Session** 把多轮 run 串到同一份上下文里，是多轮交互的基本单位。
 
-S3、Agent 的自主规划
+- `mode`：`chat`（多轮，等待用户输入）或 `one_shot`（一次性，结束即关闭）。
+- 每个 Session 在磁盘上有独立目录，包含 `meta.json`、`thread.jsonl`（对话历史）、`.tasks/`、`notes`（见下）、`summary_*.md`（压缩摘要）、`runs/<run_id>/`（每次 run 的事件与 trace）。
+- 内置 `note_save` 工具可在 run 中写入 **notes**，作为跨 run 的持久记忆。
 
-![](docs/images/2026-06-10_12-05-39.jpg)
+在 TUI 中创建会话并连续对话即可；底层协议命令为 `session.create` / `session.send_message` / `session.get_history` / `session.close`（详见 `WIRE_PROTOCOL.md`）。
 
-S4、把 Agent 变成会话伙伴
+### 技能 Skill
 
-![](docs/images/2026-06-10_12-05-56.jpg)
+Skill 是一个带 frontmatter 的 Markdown 文件，定义一段 system prompt 模板、描述与可选的工具白名单。消息以 `/` 开头时触发技能解析：
 
-S5、给工具加上安全锁
+```
+/commit -m "Fix bug"
+```
 
-![](docs/images/2026-06-10_12-06-13.jpg)
+解析逻辑（`src/workagent/core/skills/loader.py`）：
 
+1. 去掉 `/`，第一个词为技能名，其余为 `$ARGUMENTS` 参数；
+2. 按优先级查找文件：**项目本地** `.workagent/skills` → **用户全局** `~/.workagent/skills` → **内建**；
+3. 命中后，将正文作为 system prompt 覆盖、`$ARGUMENTS` 替换进模板，并按 `allowed_tools` 设置工具白名单。
 
-S6、让上下文可控、可压缩、可续航
+技能文件支持扁平（`name.md`）与目录式（`name/SKILL.md`）两种布局。
 
-![](docs/images/2026-06-10_12-06-32.jpg)
+### 子 Agent Subagent
 
-S7、Skills、Subagents 与 MCP
+当主 Agent 遇到自包含的子任务时，可通过 `spawn_agent` 工具派生一个**隔离冷启动**的子 Agent：
 
-![](docs/images/2026-06-10_12-06-51.jpg)
+- 子 Agent 只拿到给定的 `prompt`，**不继承**当前对话历史；
+- 支持 `run_in_background=true` 并行运行，之后用 `agent_result` 取回结果；
+- 子 Agent 的 profile 同样按 项目本地 → 全局 → 内建 的优先级从 `agents/` 目录加载。
 
+### 外部工具 MCP
 
-### 加入知识星球获取本项目
+通过标准 [MCP](https://modelcontextprotocol.io) 接入外部工具服务器：
 
-扫如下十元代金券，只需要 196 元，加入[知识星球](https://programmercarl.com/other/kstar.html)，你将获得 **20+ 套项目教程专栏 + 源码 + 配套答疑**。
+- 在配置文件 `[mcp.servers]` 中声明服务器，`transport` 支持 `stdio` 或 `tcp`；
+- 守护进程启动时会连接每个服务器并**自动发现工具**，注册到工具注册表供 Agent 调用；
+- 单个服务器连接失败会被记录日志并跳过，不影响其他能力。
 
-每个项目平均不到十元钱，而且加入星球的服务远不止这些项目。
+详见下方[配置参考](#配置参考)。
 
-<div align="center"><img src='docs/images/2026-06-10_16-32-35.jpg' width=400 alt=''> </img></div>
+---
 
-加入知识星球后，记得加如下微信，发动付款截图，拉你到星球交流群：
+## 核心概念与架构
 
-<div align="center"><img src='docs/images/202505141033981.png' width=400 alt=''> </img></div>
+### 总体架构
 
+```text
+┌───────────────────┐   JSON-RPC 2.0 / NDJSON (TCP 127.0.0.1:7437)   ┌──────────────────────────────┐
+│  workagent  (CLI) │ ─────────────── 命令 (client → server) ───────▶ │                              │
+│ workagent-tui     │ ◀────────────── 事件 (server → client) ──────── │       workagent-core        │
+└───────────────────┘                                                │          (daemon)            │
+                                                                      │                              │
+                                                                      │   CoreApp / SocketServer    │
+                                                                      │          │                  │
+                                                                      │          ▼                  │
+                                                                      │   SessionManager            │
+                                                                      │          │                  │
+                                                                      │          ▼                  │
+                                                                      │   AgentRunner               │
+                                                                      │          │                  │
+                                                                      │          ▼                  │
+                                                                      │   AgentLoop ──▶ LLMProvider │
+                                                                      │          │                  │
+                                                                      │          ▼                  │
+                                                                      │   ToolRegistry              │
+                                                                      │   (builtin / MCP / subagent)│
+                                                                      │          │                  │
+                                                                      │          ▼                  │
+                                                                      │   PermissionManager         │
+                                                                      │                              │
+                                                                      │   EventBus ─▶ events.jsonl  │
+                                                                      │            ─▶ trace.jsonl   │
+                                                                      │            ─▶ TUI 订阅       │
+                                                                      └──────────────────────────────┘
+```
 
-如果你不知道知识星球对自己是否有帮助，可以先加入看看，感受一下星球里的学习氛围。
+> 本仓库同时提供一张分层架构图：`docs/images/20260610114820_WorkAgent架构图-分层版.png`。
 
-**三天内（72h）可以全额退款。**
+### Agent Loop（思考—行动—观察）
 
-知识星球 APP 右上角自己申请退款，一个小时到账，全程无套路。
+`AgentLoop`（`src/workagent/core/loop.py`）是运行时的心脏，实现 ReAct 风格的闭环：
 
-记得是三天内（72h）才能退款。
+1. **plan**：把当前 messages + 工具 schema 发给 LLM，拿到 `text`、`tool_calls`、`usage`、停止原因；
+2. **act**：若 `stop_reason == tool_use`，逐个执行工具调用（经权限管理器），结果回填为 `tool_result`；
+3. **observe**：把助手内容与工具结果追加进上下文，判断是否终止（`end_turn` 成功 / 超过 `max_steps` 失败 / `max_tokens` 时合成错误结果保持平衡）；
+4. 循环直到结束；每步都会发布 `step.started` / `step.finished` 事件。
 
-### QA
+### 事件总线与可观测性
 
-**1、这个项目有视频吗**？
+`EventBus` 是所有执行过程的外化通道。一次 run 的生命周期内会发布：
 
-项目如何配置环境，启动，部署，运行，已经功能介绍，是有视频的。
+- `run.started` / `run.finished`
+- `step.started` / `step.finished`
+- `tool.call_started` / `tool.call_finished` / `tool.call_failed`
+- `llm.model_selected` / `llm.token` / `llm.usage`
+- `permission.requested`
+- `session.*`、`log.line`、`context.compacted` 等
 
-主要项目讲解为文字专栏的方式。
+事件有两路出口：
 
-项目有专属答疑微信群，不懂得的地方可以在群里提问，我们都会答疑。
+- **持久化**：`EventWriter` 把每次 run 的事件写入 `runs/<run_id>/events.jsonl`；
+- **实时推送**：通过 IPC 推送给已 `event.subscribe` 的客户端（TUI / trace 工具）。
 
-**2、这个项目用什么语言开发**？
+### 工具与权限模型
 
-Python
+工具都实现 `BaseTool`（`name` / `description` / `input_schema` / `invoke`），统一在 `ToolRegistry` 中注册。内置工具：
 
-**3、KamaClaude项目用Python实现，有其他语言版本吗**？
+| 工具 | 作用 |
+|------|------|
+| `read_file` / `write_file` | 读写文件 |
+| `bash` | 执行 shell 命令（默认需审批） |
+| `list_dir` | 列目录 |
+| `task_create` / `task_update` / `task_list` / `task_get` | 任务管理（共享同一 `TaskManager`） |
+| `note_save` | 写入 session notes（持久记忆） |
 
-实现一个Agent 关键在于Agent的原理，面试官不会问你 你用什么语言实现的Agent。
+外加 MCP 工具与子 Agent 工具。
 
-就像大家目前看到 Claude原理的文章，没有人会重点强调这是用什么语言实现的，而是强调Claude 这个agent的原理。
+`PermissionManager` 的评估分两层：
 
-所以 在开发 KamaClaude，我们考虑使用python，就是因为python最容易上手。
+- **静态评估（不挂起）**：`deny_patterns`（bash 黑名单，最高优先、不可缓存绕过）→ `OUTSIDE_CWD` 启发式（跳出工作目录强制 ASK）→ session 级 always 缓存 → 持久化 always 缓存 → `allow_patterns` → 工具默认策略；
+- **ASK 路径**：需要用户决策时，向客户端推送 `permission.requested` 事件，阻塞等待响应。决策包括 `allow_once` / `always_allow` / `deny_once` / `always_deny`。`always_*` 会写入 `policy.toml` 持久化（跨 session 生效），客户端断连时会自动拒绝该会话的待审请求以防止 Future 永久挂起。
 
-**4、我是C++、Java、Go或者其他语言选手，能做这个项目吗**？
+### 会话与记忆
 
-如果是 C++、Java、Go或者其他语言选手，做个项目没问题，这个项目写简历上，面试官也不会问你语言问题，而是聚焦Agent的设计与实现。
+WorkAgent 的记忆分多层：
 
-我们项目专栏上，简历写法，项目亮点，都不强调编程语言，都聚焦Agent原理。
+- **thread**：Session 的对话历史（`thread.jsonl`），多轮 run 在此累积；
+- **notes**：通过 `note_save` 写入的要点记忆，跨 run 保留；
+- **context files**：全局 `~/.workagent/context.md` 与项目本地 `.workagent/context.md`，在每次 run 开始时注入系统上下文；
+- **compact 摘要**：长会话压缩后写回 thread，见下。
 
+### 上下文治理（压缩）
 
+长会话会面临上下文窗口压力，WorkAgent 提供两种压缩：
 
+- **自动压缩**：当 `llm.usage.context_pct` 达到阈值（`compaction.auto_threshold`，默认 0 即关闭，推荐配合手动），对当前上下文做摘要替换；
+- **手动压缩**：Session 级 `/compact`（或等价命令），将历史摘要写回 thread 并落盘 `summary_*.md`；
+- **tool_result 截断**：超过 `compaction.tool_result_limit` 字符的工具结果会被截断到 `tool_result_keep` 字符，避免单次大输出撑爆上下文。
 
+压缩由 `Compactor` 调用 LLM 生成包含「原目标 / 已完成 / 约束与发现 / 文件状态 / 待办 / 关键数据」六段式交接摘要。
 
+### 链路追踪（Trace）
+
+`TracingProvider` 包裹 LLM provider，把 IPC / Event / LLM 三层数据流记录到 `traces/daemon.jsonl`，可通过 `workagent trace` 按层（`--layer ipc|event|llm`）、方向（`--direction CORE→LLM`）、run（`run_id`）过滤，并支持 `--follow` 实时跟踪、`--raw` 输出原始 NDJSON。可配置 `trace.include_llm_payload` 决定是否记录完整负载。
+
+### 协议（Wire Protocol）
+
+客户端与守护进程之间的契约是**类型化的 JSON-RPC 2.0**。所有命令与事件都是 `src/workagent/core/bus/` 下的 Pydantic 模型，`Command` / `Event` 是带 `type` 判别字段的联合类型——新增一个命令或事件，意味着在 `commands.py` / `events.py` 中新增一个模型类并扩展对应联合类型。
+
+协议文档 `WIRE_PROTOCOL.md` 由 `scripts/gen_protocol_doc.py` **自动生成**，改动 bus 模型后需重新生成并提交（CI 等价检查 `gen_protocol_doc.py --check`）。
+
+---
+
+## 配置参考
+
+### 优先级
+
+低 → 高：**内建默认值 → `~/.workagent/config.toml` → `.workagent/config.toml`（项目本地）→ `.env` → 系统环境变量**。
+
+> 注意：若设置了 `WORKAGENT_CONFIG`，则只读该文件，不再叠加默认两个 TOML。未知配置键会触发进程退出（`SystemExit`），以此尽早暴露配置错误。
+
+### `~/.workagent/config.toml` 示例
+
+```toml
+[core]
+host = "127.0.0.1"
+port = 7437
+
+[logging]
+level  = "INFO"          # DEBUG / INFO / WARNING / ERROR
+file   = "~/.workagent/logs/core.log"   # 留空仅输出 stderr
+format = "text"          # text | json
+
+[agent]
+max_steps = 20           # 单次 run 最大步数
+
+[llm]
+default_model  = "claude-sonnet-4-6"
+router         = "static"        # static | rule_based | cost_budget
+provider_type  = "anthropic"     # anthropic | openai
+
+[openai]
+api_key  = ""            # 留空则读 WORKAGENT_OPENAI_API_KEY / OPENAI_API_KEY
+base_url = ""            # 留空用 OpenAI 官方端点；否则填自定义兼容端点
+
+[trace]
+enabled              = true
+file                 = "~/.workagent/traces/daemon.jsonl"
+include_llm_payload  = true      # false 时 LLM 记录只保留摘要
+
+[permission]
+timeout_s = 60.0       # 审批超时秒数，0 表示不超时
+
+[compaction]
+auto_threshold   = 0.0  # context_pct 触发自动压缩（0 禁用）
+tool_result_limit = 8000
+tool_result_keep  = 4000
+
+[[mcp.servers]]
+name      = "my-server"
+transport = "stdio"     # stdio | tcp
+command   = "npx"
+args      = ["-y", "my-mcp-server"]
+# tcp 传输用 host / port 代替 command / args
+```
+
+### 环境变量（最高优先级，覆盖 TOML）
+
+| 变量 | 作用 |
+|------|------|
+| `WORKAGENT_HOST` / `WORKAGENT_PORT` | 守护进程监听地址 / 端口 |
+| `WORKAGENT_CONFIG` | 指定唯一配置文件路径 |
+| `WORKAGENT_LOG_LEVEL` / `WORKAGENT_LOG_FILE` / `WORKAGENT_LOG_FORMAT` | 日志 |
+| `WORKAGENT_MAX_STEPS` | 单次 run 最大步数 |
+| `WORKAGENT_LLM_PROVIDER` / `WORKAGENT_LLM_DEFAULT_MODEL` | 模型后端与默认模型 |
+| `WORKAGENT_OPENAI_API_KEY` / `WORKAGENT_OPENAI_BASE_URL` | OpenAI 兼容后端 |
+| `ANTHROPIC_API_KEY` | Anthropic 后端 |
+| `WORKAGENT_TRACE_ENABLED` / `WORKAGENT_TRACE_FILE` / `WORKAGENT_TRACE_INCLUDE_LLM_PAYLOAD` | Trace |
+| `WORKAGENT_PERMISSION_TIMEOUT_S` | 审批超时 |
+| `WORKAGENT_COMPACT_THRESHOLD` / `WORKAGENT_COMPACT_TOOL_LIMIT` / `WORKAGENT_COMPACT_TOOL_KEEP` | 压缩参数 |
+
+---
+
+## 项目结构
+
+```text
+src/workagent/
+├── cli/            # workagent 命令行入口与各子命令
+├── core/
+│   ├── app.py      # 守护进程主入口（CoreApp.run）
+│   ├── runner.py   # AgentRunner：组装依赖、驱动一次完整 run
+│   ├── loop.py     # AgentLoop：plan→act→observe 闭环
+│   ├── context.py  # ExecutionContext：单次 run 的消息与状态
+│   ├── bus/        # 类型化协议模型（envelope / commands / events）
+│   ├── transport/  # SocketServer / SocketClient / IPC broadcaster
+│   ├── events/     # EventBus 与 EventWriter（events.jsonl 持久化）
+│   ├── llm/        # LLMProvider 抽象与 anthropic / openai 实现
+│   ├── tools/      # 工具基类、注册表、内置工具（bash/read/write/list/task/note）
+│   ├── permissions/# 权限策略评估、审批挂起、持久化 policy.toml
+│   ├── session/    # SessionManager / SessionStore（磁盘持久化）
+│   ├── compact/    # 上下文压缩器（LLM 生成交接摘要）
+│   ├── trace/      # 三层链路追踪（IPC / event / LLM）
+│   ├── mcp/        # MCP 客户端与服务器管理（工具发现 / 注册）
+│   ├── skills/     # Skill 加载器（frontmatter 解析）
+│   ├── subagent/   # 子 Agent 派生与后台任务注册表
+│   ├── agents/     # 子 Agent profile 加载
+│   ├── memory/     # context.md 加载
+│   └── config.py   # 四级配置合并
+├── tui/            # workagent-tui 终端界面（主前端）
+└── __init__.py
+```
+
+---
+
+## 开发与测试
+
+```bash
+# 安装 / 同步依赖
+uv sync
+
+# 代码风格与类型
+uv run ruff check src tests scripts
+uv run mypy src                       # 严格模式 (mypy --strict)
+
+# 测试
+uv run pytest tests/unit -v          # 仅单元测试（无需 daemon）
+uv run pytest tests/integration -v   # 集成测试（fixture 自动拉起真实 daemon）
+uv run pytest tests/ -v              # 全量
+
+# 协议文档与整体校验
+uv run python scripts/gen_protocol_doc.py     # 重新生成 WIRE_PROTOCOL.md
+uv run python scripts/gen_protocol_doc.py --check   # 校验协议文档与源码同源（CI 等价）
+make verify-s0                                # lint + 类型 + 测试 + 协议同源检查
+```
+
+代码约定：所有函数上方需有一行中文注释说明用途；测试函数上方需有两行中文注释（`# 功能：…` / `# 设计：…`）。详见 `AGENT.md` / `CLAUDE.md`。
+
+---
+
+## 常见问题
+
+**Q：守护进程起不来，提示 `core already running at 127.0.0.1:7437`？**
+已有实例在运行。`kill $(pgrep -f workagent-core)` 后重试；端口冲突可用 `WORKAGENT_PORT=8000 uv run workagent-core` 换端口。
+
+**Q：可以不用 Anthropic，用国产 / 本地模型吗？**
+可以。设置 `WORKAGENT_LLM_PROVIDER=openai` 并填 `WORKAGENT_OPENAI_API_KEY` 与 `WORKAGENT_OPENAI_BASE_URL` 即可接入任意 OpenAI 兼容端点（DeepSeek / Kimi / Qwen / GLM / 本地 vLLM 等）。
+
+**Q：工具执行前为什么要审批？**
+`bash` 等工具默认策略为 ASK，确保本地执行具有显式授权。你可在审批卡片选择 `always_allow` 写入 `policy.toml` 持久化，后续无需重复确认；`deny_patterns` 与跳出工作目录的启发式规则始终强制拦截。
+
+**Q：长会话上下文爆了怎么办？**
+使用 `/compact` 手动压缩，或开启 `compaction.auto_threshold` 自动压缩；工具结果也会按 `tool_result_limit` 自动截断。
+
+**Q：事件 / trace 文件在哪里？**
+每次 run 的事件在 `runs/<run_id>/events.jsonl`，系统级 trace 在 `traces/daemon.jsonl`（路径可配）。均可用 `workagent trace` 回放查看。
+
+---
+
+> 协议契约、事件字段与错误码以 [`WIRE_PROTOCOL.md`](./WIRE_PROTOCOL.md) 为准（自动生成，请勿手改）。
+> 守护进程运维命令与常见错误见 [`RUNBOOK.md`](./RUNBOOK.md)。

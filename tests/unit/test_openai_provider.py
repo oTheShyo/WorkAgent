@@ -5,8 +5,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from kama_claude.core.events.bus import EventBus
-from kama_claude.core.llm.openai_provider import (
+from workagent.core.events.bus import EventBus
+from workagent.core.llm.openai_provider import (
     OpenAIProvider,
     _convert_messages,
     _convert_tool_schemas,
@@ -424,24 +424,24 @@ async def test_provider_tool_call_bad_json_arguments() -> None:
 
 
 # 功能：验证 config 中 provider_type 字段能正确读取环境变量
-# 设计：测试 KAMA_LLM_PROVIDER 环境变量设置后，config.llm.provider_type 被正确覆盖
+# 设计：测试 WORKAGENT_LLM_PROVIDER 环境变量设置后，config.llm.provider_type 被正确覆盖
 def test_config_provider_type_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    from kama_claude.core.config import KamaConfig, _apply_env
+    from workagent.core.config import WorkAgentConfig, _apply_env
 
-    config = KamaConfig()
-    monkeypatch.setenv("KAMA_LLM_PROVIDER", "openai")
+    config = WorkAgentConfig()
+    monkeypatch.setenv("WORKAGENT_LLM_PROVIDER", "openai")
     _apply_env(config)
     assert config.llm.provider_type == "openai"
 
 
 # 功能：验证 config 中 openai section 能正确读取环境变量
-# 设计：测试 KAMA_OPENAI_API_KEY 和 KAMA_OPENAI_BASE_URL 的覆盖
+# 设计：测试 WORKAGENT_OPENAI_API_KEY 和 WORKAGENT_OPENAI_BASE_URL 的覆盖
 def test_config_openai_from_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    from kama_claude.core.config import KamaConfig, _apply_env
+    from workagent.core.config import WorkAgentConfig, _apply_env
 
-    config = KamaConfig()
-    monkeypatch.setenv("KAMA_OPENAI_API_KEY", "sk-test")
-    monkeypatch.setenv("KAMA_OPENAI_BASE_URL", "https://api.deepseek.com/v1")
+    config = WorkAgentConfig()
+    monkeypatch.setenv("WORKAGENT_OPENAI_API_KEY", "sk-test")
+    monkeypatch.setenv("WORKAGENT_OPENAI_BASE_URL", "https://api.deepseek.com/v1")
     _apply_env(config)
     assert config.openai.api_key == "sk-test"
     assert config.openai.base_url == "https://api.deepseek.com/v1"
